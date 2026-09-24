@@ -1,6 +1,6 @@
 # Code for Hase et al.
 
-This repository contains the main custom code used in the study by Hase et al., submitted to *Science Advances*.
+This repository contains the main custom code used in the study by Hase et al., submitted to *PNAS*.
 
 The scripts cover the principal analyses used to generate the main results of the study: daily Himawari EVI2 compositing, temporal smoothing, crop phenology and cropping-intensity detection, drought analysis, GPP estimation, counterfactual GPP experiments and Shapley attribution, and the MODIS comparisons used to assess the effect of polar-orbiting sampling.
 
