@@ -25,13 +25,14 @@ Output
     MCD15_FPAR_<year>_loess_daily_valid_count.npy
 
 The daily output is produced only so that the LUE model can be run at a daily
-time step; within each 8-day period the FPAR value is constant, matching the
-temporal resolution of the source product.
+time step. This auxiliary daily file is linearly interpolated between smoothed
+slots; script 12 uses the 8-day smoothed file and holds values constant within
+each period.
 
 Usage
 -----
     python 11_MCD15_FPAR_preprocess.py 2018
-    python 11_MCD15_FPAR_preprocess.py 2018 --frac_days 35 --n_jobs 16
+    python 11_MCD15_FPAR_preprocess.py 2018 --frac_days 69 --n_jobs 16
 """
 
 import os
@@ -78,8 +79,8 @@ DST_NODATA = -9999.0
 OUT_NODATA_INT16 = -9999
 DAILY_SCALE = 10000.0        # daily FPAR stored as int16 x 10000
 
-# Resampling to the 0.01 deg grid. Keep consistent with the Methods text.
-RESAMPLING = Resampling.nearest
+# Overlap-weighted averaging of valid 500-m source pixels onto the 0.01-degree grid.
+RESAMPLING = Resampling.average
 
 # Gap filling of whole 8-day composites that are absent from the archive
 FILL_SINGLE_MISSING_SLOT = True   # interpolate a slot whose neighbours both exist
@@ -150,6 +151,7 @@ def output_paths(year: int) -> dict:
         "loess_daily": j(f"MCD15_FPAR_{year}_daily_loess.flt"),
         "loess_valid_count": j(f"MCD15_FPAR_{year}_loess_valid_count.npy"),
         "loess_daily_count": j(f"MCD15_FPAR_{year}_loess_daily_valid_count.npy"),
+        "method": j(f"MCD15_FPAR_{year}_reprojection_method.txt"),
     }
 
 
@@ -173,7 +175,7 @@ def reproject_one(path: str, grid: dict) -> np.ndarray:
         arr = src.read(1).astype(np.float32)
         if src.nodata is not None:
             arr[arr == src.nodata] = np.nan
-        arr[~np.isfinite(arr)] = np.nan
+        arr[~np.isfinite(arr) | (arr < 0.0) | (arr > 1.0)] = np.nan
 
         source = np.where(np.isfinite(arr), arr, SRC_NODATA).astype(np.float32)
         destination = np.full((grid["height"], grid["width"]), DST_NODATA, np.float32)
@@ -250,7 +252,9 @@ def load_or_build_reprojected(year: int, grid: dict, force: bool = False) -> dic
         "fpar_raw", "fpar_used", "dates", "start_doy",
         "available", "fill_flag", "lon", "lat",
     ]
-    if not force and all(os.path.exists(paths[k]) for k in cached):
+    if (not force and all(os.path.exists(paths[k]) for k in cached)
+            and os.path.exists(paths["method"])
+            and open(paths["method"]).read().strip() == "average_valid_v1"):
         print("Reprojected MCD15A2H arrays found; loading cache.")
         return {
             "fpar_used": np.load(paths["fpar_used"]),
@@ -289,6 +293,8 @@ def load_or_build_reprojected(year: int, grid: dict, force: bool = False) -> dic
     np.save(paths["fill_flag"], fill_flag)
     np.save(paths["lon"], grid["lon"])
     np.save(paths["lat"], grid["lat"])
+    with open(paths["method"], "w") as f:
+        f.write("average_valid_v1\n")
 
     return {
         "fpar_used": fpar_used,
@@ -412,9 +418,9 @@ def parse_args():
         description="Reproject MODIS 8-day FPAR to the AHI grid and LOESS-smooth it."
     )
     p.add_argument("year", type=int, help="Four-digit year, e.g. 2018")
-    p.add_argument("--frac_days", type=int, default=35,
-                   help="LOWESS span in days (default 35, matching the AHI EVI2 "
-                        "span of 0.095 on a 365-day series)")
+    p.add_argument("--frac_days", type=int, default=69,
+                   help="LOWESS span in days (default 69, matching the AHI EVI2 "
+                        "span of 69 days on a 365-day series)")
     p.add_argument("--it", type=int, default=0,
                    help="LOWESS robustifying iterations (0 = none)")
     p.add_argument("--n_jobs", type=int, default=16, help="Worker threads")
