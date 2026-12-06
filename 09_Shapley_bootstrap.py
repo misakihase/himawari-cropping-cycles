@@ -4,18 +4,18 @@
 """
 Shapley attribution of interannual GPP variability, with pixel bootstrap.
  
-Decomposes the annual departure of cropland GPP from its 2016-2023 climatology
+Decomposes the difference between all-year-specific and all-climatological GPP
 among four drivers - PAR, FPAR, Tmin and VPD - using exact Shapley values
 computed from the 16 counterfactual simulations produced by
 08_GPP_counterfactual.py.
  
 Two things are reported:
  
-  phi_i(year)   the contribution of driver i to that year's departure from
-                climatology                                [g C m-2 year-1]
+  phi_i(year)   the contribution of driver i to that year's all-dynamic minus
+                all-climatological GPP difference                                [g C m-2 year-1]
  
   SD_i          the standard deviation of phi_i across 2016-2023, i.e. how much
-                interannual variability in GPP that driver generates
+                interannual variability in its Shapley contribution
                                                            [g C m-2 year-1]
  
 SD_i is the summary statistic for the main figure; phi_i(year) is the detail
@@ -39,7 +39,8 @@ tractable at the full cropland pixel count.
  
 Input
 -----
-    cache_<name>/vpix_fixed/vpix_<year>.npy     shape (16, n_pixels)
+    <name>_counterfactual_GPP_<year>.npy    shape (16, n_pixels)
+    <name>_counterfactual_metadata.npz     provenance and common pixel mask
  
     Row index is the driver bitmask used by 08_GPP_counterfactual.py:
         PAR = 1, FPAR = 2, Tmin = 4, VPD = 8
@@ -50,16 +51,16 @@ Output
 ------
     <name>_shapley_by_year.csv        phi and share per year, with intervals
     <name>_shapley_interannual.csv    SD of phi across years, with intervals
-    boot_<name>/shapley_boot.npz      bootstrap replicates, for later reuse
+    <name>_shapley_boot.npz      bootstrap replicates, for later reuse
  
 Usage
 -----
-    python 09_Shapley_bootstrap.py --name ChaoPhraya
-    python 09_Shapley_bootstrap.py --name Java --n_boot 2000 --seed 0
+    python 09_Shapley_bootstrap.py --name ChaoPhraya --indir ./outdir
+    python 09_Shapley_bootstrap.py --name Java --indir ./outdir --n_boot 2000 --seed 0
 """
  
 import argparse
-import os
+from pathlib import Path
 from math import factorial
  
 import numpy as np
@@ -72,7 +73,9 @@ N_DRIVERS = 4
 N_SUBSETS = 1 << N_DRIVERS
 YEARS = list(range(2016, 2024))
  
-CACHE_DIR = os.environ.get("CACHE_DIR", "/path/to/ROI_timeseries_pixelwise")
+# Set indir to the outdir used by 08_GPP_counterfactual.py.
+indir = Path("./indir")
+outdir = Path("./outdir")
  
  
 # ---------------------------------------------------------------------------
@@ -122,17 +125,28 @@ def phi_from_v(v: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # Input
 # ---------------------------------------------------------------------------
-def load_all_years(name: str):
-    """Load vpix for every year, keeping only pixels valid in all of them.
+def load_all_years(name: str, input_dir: Path = None):
+    """Load counterfactual GPP for every year, keeping only fully valid pixels.
  
     Returns an array of shape (n_years, 16, n_common).
     """
-    vpix_dir = os.path.join(CACHE_DIR, f"cache_{name}", "vpix_fixed")
+    input_dir = indir if input_dir is None else input_dir
+    metadata = input_dir / f"{name}_counterfactual_metadata.npz"
+    with np.load(metadata, allow_pickle=False) as meta:
+        if ("method" not in meta or str(meta["method"].item()) != "pixel_minmax"
+                or "matched_pixel_days" not in meta or not bool(meta["matched_pixel_days"].item())):
+            raise ValueError(f"{metadata}: rerun revised script 08")
+        if meta["years"].tolist() != YEARS:
+            raise ValueError(f"{metadata}: unexpected years")
+        expected_common = meta["common_valid"].astype(bool)
+        if expected_common.shape != meta["flat_idx"].shape:
+            raise ValueError(f"{metadata}: inconsistent ROI metadata")
+    # Read the 16 counterfactual simulations written by script 08.
  
     blocks = []
     for year in YEARS:
-        path = os.path.join(vpix_dir, f"vpix_{year}.npy")
-        if not os.path.exists(path):
+        path = input_dir / f"{name}_counterfactual_GPP_{year}.npy"
+        if not path.exists():
             raise FileNotFoundError(path)
         block = np.load(path)
         if block.ndim != 2 or block.shape[0] != N_SUBSETS:
@@ -148,6 +162,8 @@ def load_all_years(name: str):
     stack = np.stack(blocks, axis=0)              # (n_years, 16, n_pixels)
     valid = np.isfinite(stack).all(axis=(0, 1))   # valid in every year and subset
  
+    if not np.array_equal(valid, expected_common):
+        raise ValueError("Counterfactual arrays do not match the common pixel mask from script 08")
     n_valid = int(valid.sum())
     if n_valid == 0:
         raise RuntimeError("No pixel is valid in all years.")
@@ -167,7 +183,7 @@ def interannual_sd(phi: np.ndarray) -> np.ndarray:
  
  
 def variance_share(phi: np.ndarray) -> np.ndarray:
-    """Squared-contribution share, summing to one over drivers (axis 0)."""
+    """Squared-contribution share (descriptive, not a decomposition of GPP variance)."""
     total = np.sum(phi ** 2, axis=0, keepdims=True)
     with np.errstate(invalid="ignore", divide="ignore"):
         share = np.where(total > 0, phi ** 2 / total, np.nan)
@@ -218,9 +234,13 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--ci_low", type=float, default=2.5)
     parser.add_argument("--ci_high", type=float, default=97.5)
+    parser.add_argument("--indir", type=Path, default=indir, help="Output directory of script 08")
+    parser.add_argument("--outdir", type=Path, default=outdir)
     args = parser.parse_args()
+    if args.n_boot <= 0 or not 0 <= args.ci_low < args.ci_high <= 100:
+        parser.error("Use positive n_boot and 0 <= ci_low < ci_high <= 100")
  
-    stack = load_all_years(args.name)
+    stack = load_all_years(args.name, args.indir)
     n_years, _, n_valid = stack.shape
  
     n_draw = n_valid if args.target_n <= 0 else min(args.target_n, n_valid)
@@ -255,9 +275,7 @@ def main():
     sd_hi = pct(sd_boot, args.ci_high, 1)
  
     # ---- output
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    boot_dir = os.path.join(CACHE_DIR, f"boot_{args.name}")
-    os.makedirs(boot_dir, exist_ok=True)
+    args.outdir.mkdir(parents=True, exist_ok=True)
  
     rows = []
     for y, year in enumerate(YEARS):
@@ -279,7 +297,7 @@ def main():
         rows.append(row)
  
     by_year = pd.DataFrame(rows)
-    by_year_path = os.path.join(CACHE_DIR, f"{args.name}_shapley_by_year.csv")
+    by_year_path = args.outdir / f"{args.name}_shapley_by_year.csv"
     by_year.to_csv(by_year_path, index=False)
  
     summary = pd.DataFrame({
@@ -294,11 +312,11 @@ def main():
         "n_draw": n_draw,
         "n_boot": args.n_boot,
     })
-    summary_path = os.path.join(CACHE_DIR, f"{args.name}_shapley_interannual.csv")
+    summary_path = args.outdir / f"{args.name}_shapley_interannual.csv"
     summary.to_csv(summary_path, index=False)
  
     np.savez_compressed(
-        os.path.join(boot_dir, "shapley_boot.npz"),
+        args.outdir / f"{args.name}_shapley_boot.npz",
         region=args.name,
         drivers=np.array(DRIVERS),
         years=np.array(YEARS),
@@ -317,7 +335,7 @@ def main():
     print()
     print("Saved:", by_year_path)
     print("Saved:", summary_path)
-    print("Saved:", os.path.join(boot_dir, "shapley_boot.npz"))
+    print("Saved:", args.outdir / f"{args.name}_shapley_boot.npz")
  
  
 if __name__ == "__main__":
