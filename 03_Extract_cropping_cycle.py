@@ -34,8 +34,6 @@ OUTPUT_DIR = Path("/path/to/Cropcycle")
 LANDCOVER_FILE = Path("/path/to/Landcover/SE.tif")
 
 N_DAYS = 365
-SOURCE_HEIGHT = 3200
-SOURCE_WIDTH = 3700
 
 # Analysis grid 
 HEIGHT = 3200
@@ -95,7 +93,7 @@ def read_year_evi2(year: int) -> np.ndarray:
         path = INPUT_DIR / f"90_EVI2_{year}{doy:03d}.flt"
 
         arr = np.fromfile(path, dtype=np.int16).reshape(
-            SOURCE_HEIGHT, SOURCE_WIDTH
+            HEIGHT, WIDTH
         )
         arr = arr.astype(np.float32) / 10000.0
         arr[arr <= 0] = np.nan
@@ -185,7 +183,7 @@ def select_heading_dates(
     if peak_idx.size == 0:
         return peak_idx, peak_val
 
-    threshold = 0.4 if np.nanmean(y) < 0.4 else np.nanmean(y)
+    threshold = 0.4 
     keep = peak_val >= threshold
 
     heading_idx = peak_idx[keep].copy()
