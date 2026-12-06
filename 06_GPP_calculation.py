@@ -34,12 +34,9 @@ from tqdm import tqdm
 # User settings
 # ---------------------------------------------------------------------
 
-EVI2_DIR = Path("/path/to/Cropcycle")
-SRAD_DIR = Path("/path/to/SRAD/Daily")
-TMIN_DIR = Path("/path/to/TMIN/Daily")
-VPD_DIR = Path("/path/to/VPD/Daily")
-LANDCOVER_FILE = Path("/path/to/Landcover/SE.tif")
-OUTPUT_DIR = Path("/path/to/GPP")
+# Input file names are unchanged; put the files (or symlinks) in indir.
+indir = Path("./indir")
+outdir = Path("./outdir")
 
 YEARS = range(2016, 2024)
 
@@ -105,7 +102,7 @@ def read_daily_array(
 def read_landcover() -> np.ndarray:
     """Read the land-cover map on the common study grid."""
     landcover = tifffile.imread(
-        LANDCOVER_FILE
+        indir / "SE.tif"
     )
 
     return landcover[:HEIGHT, :WIDTH]
@@ -115,7 +112,7 @@ def read_evi2_year(
     year: int,
 ) -> np.memmap:
     """Open one annual LOESS EVI2 file as a memory-mapped array."""
-    filepath = EVI2_DIR / f"LOESS_EVI2_{year}.flt"
+    filepath = indir / f"LOESS_EVI2_{year}.flt"
 
     return np.memmap(
         filepath,
@@ -247,21 +244,21 @@ def read_daily_climate(
         VPD             : Pa
     """
     solar_radiation = read_daily_array(
-        SRAD_DIR
+        indir
         / f"{year}{doy:03d}.srad.SE.flt",
         dtype=np.int16,
         scale=1.0 / 10000.0,
     )
 
     temperature = read_daily_array(
-        TMIN_DIR
+        indir
         / f"{year}{doy:03d}.tmp.SE.flt",
         dtype=np.int16,
         scale=1.0 / 100.0,
     )
 
     vpd = read_daily_array(
-        VPD_DIR
+        indir
         / f"{year}{doy:03d}.vpd.SE.flt",
         dtype=np.int16,
         scale=1.0 / 100.0,
@@ -306,12 +303,12 @@ def calculate_year(
     )
 
     gpp_path = (
-        OUTPUT_DIR
+        outdir
         / f"GPP_{year}.flt"
     )
 
     fpar_path = (
-        OUTPUT_DIR
+        outdir
         / f"FPAR_{year}.flt"
     )
 
@@ -485,13 +482,13 @@ def calculate_year(
     ] = np.nan
 
     np.save(
-        OUTPUT_DIR
+        outdir
         / f"GPP_{year}.npy",
         annual_gpp,
     )
 
     np.save(
-        OUTPUT_DIR
+        outdir
         / f"FPAR_{year}.npy",
         mean_fpar,
     )
@@ -505,7 +502,7 @@ def calculate_year(
 
 def main():
     """Calculate AHI-derived FPAR and GPP for 2016-2023."""
-    OUTPUT_DIR.mkdir(
+    outdir.mkdir(
         parents=True,
         exist_ok=True,
     )
